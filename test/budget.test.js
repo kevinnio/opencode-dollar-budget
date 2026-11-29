@@ -175,6 +175,11 @@ function notices(ctx) {
   return ctx.calls.synthetic.filter((call) => call.text.includes("Work was stopped"))
 }
 
+/** Session ids interrupted so far, sorted so assertion order is stable. */
+function interruptedIDs(ctx) {
+  return ctx.calls.interrupt.map((call) => call.sessionID).sort()
+}
+
 function reports(ctx) {
   return ctx.calls.synthetic.filter((call) => call.text.includes("**Dollar budget**"))
 }
@@ -238,14 +243,14 @@ test("crossing the cap interrupts once, on the root, and posts one notice", asyn
   assert.equal(notices(ctx)[0].resume, false)
 })
 
-test("repeated usage events do not interrupt again", async (t) => {
+test("repeated usage events post one notice and keep the root stopped", async (t) => {
   const { ctx, budget } = await setup(t, { options: { budgetUSD: 5 } })
 
   await budget.handleUsage("root", 5)
   await budget.handleUsage("root", 6)
   await budget.handleUsage("root", 7)
 
-  assert.equal(ctx.calls.interrupt.length, 1)
+  assert.deepEqual(interruptedIDs(ctx), ["root", "root", "root"])
   assert.equal(notices(ctx).length, 1)
 })
 
@@ -263,7 +268,7 @@ test("a child session's cost counts toward the root cap", async (t) => {
 
   await budget.handleUsage("child", 4)
 
-  assert.deepEqual(ctx.calls.interrupt, [{ sessionID: "root", resume: false }])
+  assert.deepEqual(interruptedIDs(ctx), ["child", "root"])
   assert.equal(notices(ctx).length, 1)
   assert.match(notices(ctx)[0].text, /\$5\.00 of \$5\.00/)
 })
@@ -280,7 +285,7 @@ test("a child event refreshes root spend that is already at the cap", async (t) 
   // The child's own $1 is below the cap, but root-plus-child is $5.
   await budget.handleUsage("child", 1)
 
-  assert.deepEqual(ctx.calls.interrupt, [{ sessionID: "root", resume: false }])
+  assert.deepEqual(interruptedIDs(ctx), ["child", "root"])
   assert.equal(notices(ctx).length, 1)
   assert.match(notices(ctx)[0].text, /\$5\.00 of \$5\.00/)
 })
@@ -298,7 +303,7 @@ test("a cached root refreshes its spend before deciding", async (t) => {
   sessions.root.cost = 4
   await budget.handleUsage("child", 1)
 
-  assert.deepEqual(ctx.calls.interrupt, [{ sessionID: "root", resume: false }])
+  assert.deepEqual(interruptedIDs(ctx), ["child", "root"])
   assert.equal(notices(ctx).length, 1)
   assert.match(notices(ctx)[0].text, /\$5\.00 of \$5\.00/)
 })
@@ -358,7 +363,7 @@ test("lowering the cap below spend stops on the next usage event", async (t) => 
   assert.match(notices(ctx)[0].text, /\$6\.00 of \$3\.00/)
 
   await budget.handleUsage("root", 6)
-  assert.equal(ctx.calls.interrupt.length, 1)
+  assert.equal(ctx.calls.interrupt.length, 2)
   assert.equal(notices(ctx).length, 1)
 })
 
@@ -394,7 +399,7 @@ test("lower, negative or malformed reported costs never lower known spend", asyn
 
   await budget.handleUsage("child", 4)
 
-  assert.equal(ctx.calls.interrupt.length, 1)
+  assert.deepEqual(interruptedIDs(ctx), ["child", "root"])
   assert.match(notices(ctx)[0].text, /\$10\.00 of \$10\.00/)
 })
 
@@ -445,7 +450,7 @@ test("a failed root read during a descendant event never interrupts the child", 
   failReads = false
   await budget.handleUsage("child", 6)
 
-  assert.deepEqual(ctx.calls.interrupt, [{ sessionID: "root", resume: false }])
+  assert.deepEqual(interruptedIDs(ctx), ["child", "root"])
   assert.equal(notices(ctx).length, 1)
   assert.match(notices(ctx)[0].text, /\$6\.00 of \$5\.00/)
 })
@@ -483,7 +488,7 @@ test("a failed notice is not retried on later usage events", async (t) => {
     await budget.handleUsage("root", 6)
   })
 
-  assert.equal(ctx.calls.interrupt.length, 1)
+  assert.equal(ctx.calls.interrupt.length, 2)
   assert.equal(notices(ctx).length, 0)
   assert.ok(loggedWith(logged, "could not post the budget notice", "root"))
 })
@@ -493,7 +498,7 @@ test("concurrent usage events still produce one interrupt", async (t) => {
 
   await Promise.all([budget.handleUsage("root", 5), budget.handleUsage("root", 5)])
 
-  assert.equal(ctx.calls.interrupt.length, 1)
+  assert.deepEqual(interruptedIDs(ctx), ["root", "root"])
   assert.equal(notices(ctx).length, 1)
 })
 
@@ -516,7 +521,7 @@ test("a chain deeper than one level counts every generation", async (t) => {
   await budget.handleUsage("root", 1)
   await budget.handleUsage("grand", 4)
 
-  assert.deepEqual(ctx.calls.interrupt, [{ sessionID: "root", resume: false }])
+  assert.deepEqual(interruptedIDs(ctx), ["child", "grand", "root"])
   assert.equal(notices(ctx).length, 1)
   assert.match(notices(ctx)[0].text, /\$5\.00 of \$5\.00/)
 
@@ -756,10 +761,10 @@ test("a stopped root stays stopped across a restart", async (t) => {
   await second.ready
   t.after(() => second.dispose())
 
-  // The restart must not re-interrupt or re-notify for the same cap.
+  // The restart must not re-notify, and the cap still stops a new run.
   await second.handleUsage("root", 5)
 
-  assert.equal(secondCtx.calls.interrupt.length, 0)
+  assert.deepEqual(interruptedIDs(secondCtx), ["root"])
   assert.equal(notices(secondCtx).length, 0)
 })
 
@@ -789,7 +794,7 @@ test("completed subagent spend survives a restart without another child event", 
   // The finished child never emits again; its $2 must still count.
   await second.handleUsage("root", 3)
 
-  assert.deepEqual(secondCtx.calls.interrupt, [{ sessionID: "root", resume: false }])
+  assert.deepEqual(interruptedIDs(secondCtx), ["child", "root"])
   assert.equal(notices(secondCtx).length, 1)
   assert.match(notices(secondCtx)[0].text, /\$5\.00 of \$5\.00/)
 })
@@ -843,7 +848,11 @@ test("the event subscription forwards usage events to handleUsage", async (t) =>
   const { ctx, budget } = await setup(t, { options: { budgetUSD: 5 } })
 
   assert.equal(ctx.feed.subscribeCalls.length, 1)
-  assert.deepEqual(ctx.feed.subscribeCalls[0].types, ["session.usage.updated"])
+  assert.deepEqual(ctx.feed.subscribeCalls[0].types, [
+    "session.usage.updated",
+    "session.created",
+    "session.execution.started",
+  ])
 
   ctx.feed.push({
     type: "session.usage.updated",
@@ -856,7 +865,87 @@ test("the event subscription forwards usage events to handleUsage", async (t) =>
   assert.equal(notices(ctx).length, 1)
 
   await budget.handleUsage("root", 5)
-  assert.equal(ctx.calls.interrupt.length, 1)
+  assert.equal(ctx.calls.interrupt.length, 2)
+})
+
+test("a subagent created under an over-cap tree is interrupted immediately", async (t) => {
+  const ctx = makeCtx({
+    options: { budgetUSD: 5 },
+    sessions: { root: { cost: 5 }, child: { parentID: "root" } },
+  })
+  const budget = createBudget(ctx)
+  await budget.ready
+  t.after(() => budget.dispose())
+
+  ctx.feed.push({
+    type: "session.created",
+    data: { sessionID: "child", parentID: "root" },
+  })
+
+  await waitFor(() => ctx.calls.interrupt.length === 1)
+
+  assert.deepEqual(interruptedIDs(ctx), ["child"])
+})
+
+test("a subagent created under an under-cap tree is left alone", async (t) => {
+  const ctx = makeCtx({
+    options: { budgetUSD: 5 },
+    sessions: { root: { cost: 1 }, child: { parentID: "root" } },
+  })
+  const budget = createBudget(ctx)
+  await budget.ready
+  t.after(() => budget.dispose())
+
+  ctx.feed.push({
+    type: "session.created",
+    data: { sessionID: "child", parentID: "root" },
+  })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+
+  assert.equal(ctx.calls.interrupt.length, 0)
+})
+
+test("an execution that starts in an over-cap tree is interrupted at once", async (t) => {
+  const ctx = makeCtx({
+    options: { budgetUSD: 5 },
+    sessions: { root: { cost: 5 }, child: { parentID: "root" } },
+  })
+  const budget = createBudget(ctx)
+  await budget.ready
+  t.after(() => budget.dispose())
+
+  ctx.feed.push({
+    type: "session.execution.started",
+    data: { sessionID: "child" },
+  })
+
+  await waitFor(() => ctx.calls.interrupt.length === 1)
+
+  assert.deepEqual(interruptedIDs(ctx), ["child"])
+})
+
+test("a subagent that keeps spending after the cap is interrupted again", async (t) => {
+  const ctx = makeCtx({
+    options: { budgetUSD: 5 },
+    sessions: { child: { parentID: "root" } },
+  })
+  const budget = createBudget(ctx)
+  await budget.ready
+  t.after(() => budget.dispose())
+
+  await budget.handleUsage("root", 5)
+  assert.deepEqual(interruptedIDs(ctx), ["root"])
+  assert.equal(notices(ctx).length, 1)
+
+  ctx.feed.push({
+    type: "session.usage.updated",
+    data: { sessionID: "child", cost: 0.5 },
+  })
+
+  await waitFor(() => interruptedIDs(ctx).includes("child"))
+
+  assert.equal(interruptedIDs(ctx).filter((id) => id === "child").length, 1)
+  assert.equal(notices(ctx).length, 1)
 })
 
 test("dispose aborts the subscription", async (t) => {

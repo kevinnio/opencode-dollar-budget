@@ -1,6 +1,6 @@
 {
   "name": "opencode-dollar-budget",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A USD spending cap for OpenCode sessions and long-running Session Goals.",
   "type": "module",
   "private": false,

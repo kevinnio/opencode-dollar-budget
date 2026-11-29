@@ -74,17 +74,25 @@ whole tree.
 Per-session caps are persisted by root session id, so they survive a restart of
 the OpenCode server. The highest cost seen for each session and its root
 membership are persisted too, so a finished subagent's spend still counts after
-a restart even if it never emits another usage event. A root already stopped at
-its cap is persisted as stopped, so a restart does not interrupt or notify it
-again until the cap is raised or cleared.
+a restart even if it never emits another usage event. A root stopped at its cap
+stays stopped: after a restart the cap is still enforced, but the notice is not
+posted again until the cap is raised or cleared.
 
 ## Behavior
 
 - **What counts:** the root session's cumulative cost plus the cumulative cost
   of every descendant (subagent) session.
-- **At the cap:** the root is interrupted with `resume: false`, one synthetic
-  notice is posted without resuming the session, and the root is remembered as
-  stopped. Later usage events do not interrupt it again.
+- **At the cap:** the root is interrupted with `resume: false`, so is every
+  known descendant and the session that reported the spend. A subagent job keeps
+  spending on its own after its root stops, so stopping only the root is not
+  enough. One synthetic notice is posted without resuming the session, and the
+  root is remembered as stopped.
+- **After the stop:** the cap keeps being enforced. Any session in the tree that
+  reports usage is interrupted again, so resuming the goal without raising the
+  cap does not let it spend. The notice is posted once per cap.
+- **New subagents:** a session created under an over-cap tree is interrupted as
+  soon as it is created, and again if it starts executing, so it does not get a
+  full step.
 - **Already idle:** if the interrupt reports `interrupted: false`, the root is
   not marked stopped. The next usage event retries against the same cap.
 - **Raising or clearing the cap** clears the stopped state, including the
@@ -115,8 +123,10 @@ goal does not silently resume on its own.
   usage, so a single step can finish above the cap before the interrupt lands.
 - **Cost is known only after it is reported.** There is no pre-step estimate or
   reservation, and no way to stop a step before it spends.
-- **Only the root is interrupted.** Descendant sessions are counted toward the
-  cap, but the plugin does not interrupt each child individually.
+- **Coverage is the tree the plugin knows.** Every session that reports usage is
+  counted and stopped, and new children of an over-cap tree are stopped on
+  creation. A session the plugin has never seen, such as work started outside
+  this tree, is not covered.
 - **Spend is a high-water mark.** Known per-session spend and root membership
   are persisted, but the plugin can only count costs OpenCode has reported.
   Spend that was never reported, or sessions the plugin has never seen, cannot

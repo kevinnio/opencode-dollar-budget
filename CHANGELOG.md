@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-11-29
+
+### Fixed
+
+- The cap now stops subagent sessions, not only the root. An OpenCode subagent
+  job keeps spending on its own after its root is interrupted, so enforcement
+  now interrupts every known descendant when the cap is hit, and interrupts any
+  session in the tree that keeps reporting usage while the tree is stopped.
+- New subagents of an over-cap tree are interrupted on creation and on
+  execution start, so they do not get a full step.
+- The cap stays enforced after a restart instead of trusting the persisted stop.
+
 ## [0.1.0] - 2026-11-29
 
 ### Added
