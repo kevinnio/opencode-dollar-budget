@@ -24,6 +24,13 @@ Copy `index.js` and `lib/` into a folder under `.opencode/plugins/`:
 OpenCode loads a local plugin in `.opencode/plugins/<name>/` automatically. No
 `opencode.json` entry is needed.
 
+The local copy imports `@opencode/plugin`, so install that package once in the
+project so Node can resolve it from `.opencode/plugins/dollar-budget/`:
+
+```sh
+npm install @opencode/plugin
+```
+
 ### As a package plugin
 
 ```sh
@@ -65,20 +72,24 @@ whole tree.
 Per-session caps are persisted by root session id, so they survive a restart of
 the OpenCode server. The highest cost seen for each session and its root
 membership are persisted too, so a finished subagent's spend still counts after
-a restart even if it never emits another usage event.
+a restart even if it never emits another usage event. A root already stopped at
+its cap is persisted as stopped, so a restart does not interrupt or notify it
+again until the cap is raised or cleared.
 
 ## Behavior
 
 - **What counts:** the root session's cumulative cost plus the cumulative cost
   of every descendant (subagent) session.
 - **At the cap:** the root is interrupted with `resume: false`, one synthetic
-  notice is posted, and the root is remembered as stopped. Later usage events do
-  not interrupt it again.
+  notice is posted without resuming the session, and the root is remembered as
+  stopped. Later usage events do not interrupt it again.
 - **Already idle:** if the interrupt reports `interrupted: false`, the root is
   not marked stopped. The next usage event retries against the same cap.
-- **Raising or clearing the cap** clears the stopped state. Lowering the cap
-  below current spend stops the session on its next usage event, not inside the
-  `/budget` command itself.
+- **Raising or clearing the cap** clears the stopped state, including the
+  persisted copy. Lowering the cap below current spend stops the session on its
+  next usage event, not inside the `/budget` command itself.
+- **Command replies** are posted in the chat with `resume: false`, so checking or
+  changing the cap does not restart a paused goal.
 - **Invalid usage data** (missing, negative, non-numeric or lower cumulative
   costs) never lowers the spend the plugin already knows about.
 - **Session read or interrupt failures** are logged. A failed session read does

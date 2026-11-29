@@ -175,6 +175,14 @@ function notices(ctx) {
   return ctx.calls.synthetic.filter((call) => call.text.includes("Work was stopped"))
 }
 
+function reports(ctx) {
+  return ctx.calls.synthetic.filter((call) => call.text.includes("**Dollar budget**"))
+}
+
+function lastReport(ctx) {
+  return reports(ctx).at(-1)?.text ?? ""
+}
+
 async function waitFor(predicate, timeoutMs = 500) {
   const start = Date.now()
   while (!predicate()) {
@@ -226,6 +234,8 @@ test("crossing the cap interrupts once, on the root, and posts one notice", asyn
   assert.deepEqual(ctx.calls.interrupt, [{ sessionID: "root", resume: false }])
   assert.equal(notices(ctx).length, 1)
   assert.match(notices(ctx)[0].text, /\$5\.00 of \$5\.00/)
+  assert.equal(notices(ctx)[0].sessionID, "root")
+  assert.equal(notices(ctx)[0].resume, false)
 })
 
 test("repeated usage events do not interrupt again", async (t) => {
@@ -258,6 +268,41 @@ test("a child session's cost counts toward the root cap", async (t) => {
   assert.match(notices(ctx)[0].text, /\$5\.00 of \$5\.00/)
 })
 
+test("a child event refreshes root spend that is already at the cap", async (t) => {
+  const ctx = makeCtx({
+    options: { budgetUSD: 5 },
+    sessions: { root: { cost: 4 }, child: { parentID: "root" } },
+  })
+  const budget = createBudget(ctx)
+  await budget.ready
+  t.after(() => budget.dispose())
+
+  // The child's own $1 is below the cap, but root-plus-child is $5.
+  await budget.handleUsage("child", 1)
+
+  assert.deepEqual(ctx.calls.interrupt, [{ sessionID: "root", resume: false }])
+  assert.equal(notices(ctx).length, 1)
+  assert.match(notices(ctx)[0].text, /\$5\.00 of \$5\.00/)
+})
+
+test("a cached root refreshes its spend before deciding", async (t) => {
+  const sessions = { root: {}, child: { parentID: "root" } }
+  const ctx = makeCtx({ options: { budgetUSD: 5 }, sessions })
+  const budget = createBudget(ctx)
+  await budget.ready
+  t.after(() => budget.dispose())
+
+  // Resolve and cache the tree while the root has no reported cost yet.
+  await runCommand(ctx, "/budget 5", "child")
+
+  sessions.root.cost = 4
+  await budget.handleUsage("child", 1)
+
+  assert.deepEqual(ctx.calls.interrupt, [{ sessionID: "root", resume: false }])
+  assert.equal(notices(ctx).length, 1)
+  assert.match(notices(ctx)[0].text, /\$5\.00 of \$5\.00/)
+})
+
 test("interrupt returning false retries on the next usage event", async (t) => {
   const ctx = makeCtx({
     options: { budgetUSD: 5 },
@@ -284,11 +329,15 @@ test("raising the cap clears the stopped state", async (t) => {
   await runCommand(ctx, "/budget 5")
   await budget.handleUsage("root", 5)
   assert.equal(ctx.calls.interrupt.length, 1)
+  assert.deepEqual(storedState(ctx).stopped, ["root"])
 
   await runCommand(ctx, "/budget 10")
+  assert.deepEqual(storedState(ctx).stopped, [])
+
   await budget.handleUsage("root", 10)
   assert.equal(ctx.calls.interrupt.length, 2)
   assert.equal(notices(ctx).length, 2)
+  assert.deepEqual(storedState(ctx).stopped, ["root"])
 })
 
 test("lowering the cap below spend stops on the next usage event", async (t) => {
@@ -297,8 +346,8 @@ test("lowering the cap below spend stops on the next usage event", async (t) => 
   await budget.handleUsage("root", 6)
   assert.equal(ctx.calls.interrupt.length, 0)
 
-  const text = await runCommand(ctx, "/budget 3")
-  assert.match(text, /Cap set to \$3\.00/)
+  await runCommand(ctx, "/budget 3")
+  assert.match(lastReport(ctx), /Cap set to \$3\.00/)
   assert.equal(ctx.calls.interrupt.length, 0)
   assert.equal(notices(ctx).length, 0)
 
@@ -384,11 +433,11 @@ test("a failed root read during a descendant event never interrupts the child", 
   assert.ok(!ctx.calls.interrupt.some((call) => call.sessionID === "child"))
   assert.ok(loggedWith(logged, "could not read session", "root"))
 
-  let text
-  const commandLog = await silently(async () => {
-    text = await runCommand(ctx, "/budget 3", "child")
-  })
-  assert.match(text, /could not read the session tree/)
+  let commandLog
+  commandLog = await silently(() => runCommand(ctx, "/budget 3", "child"))
+  assert.match(lastReport(ctx), /could not read the session tree/)
+  assert.equal(reports(ctx).at(-1).sessionID, "child")
+  assert.equal(reports(ctx).at(-1).resume, false)
   assert.ok(loggedWith(commandLog, "could not read session", "root"))
   assert.equal(capsOf(ctx).child, undefined)
   assert.equal(capsOf(ctx).root, undefined)
@@ -581,26 +630,27 @@ test("raising the cap while the root-cost read is pending does not interrupt", a
 test("/budget parses amounts, off, status, empty and garbage", async (t) => {
   const { ctx, budget } = await setup(t)
 
-  const set = await runCommand(ctx, "/budget 5")
+  await runCommand(ctx, "/budget 5")
   assert.equal(capsOf(ctx).root, 5)
-  assert.match(set, /Cap set to \$5\.00/)
+  assert.match(lastReport(ctx), /Cap set to \$5\.00/)
 
   await runCommand(ctx, "/budget off")
   assert.equal(capsOf(ctx).root, null)
+  assert.match(lastReport(ctx), /Cap cleared\./)
 
   await runCommand(ctx, "/budget $5")
   assert.equal(capsOf(ctx).root, 5)
 
-  const status = await runCommand(ctx, "/budget status")
-  assert.match(status, /\$0\.00 spent, \$5\.00/)
+  await runCommand(ctx, "/budget status")
+  assert.match(lastReport(ctx), /\$0\.00 spent, \$5\.00/)
   assert.equal(capsOf(ctx).root, 5)
 
-  const empty = await runCommand(ctx, "/budget")
-  assert.match(empty, /\$0\.00 spent, \$5\.00/)
+  await runCommand(ctx, "/budget")
+  assert.match(lastReport(ctx), /\$0\.00 spent, \$5\.00/)
   assert.equal(capsOf(ctx).root, 5)
 
-  const garbage = await runCommand(ctx, "/budget not-a-number")
-  assert.match(garbage, /is not a dollar amount/)
+  await runCommand(ctx, "/budget not-a-number")
+  assert.match(lastReport(ctx), /is not a dollar amount/)
   assert.equal(capsOf(ctx).root, 5)
 
   await runCommand(ctx, "/budget off")
@@ -608,6 +658,22 @@ test("/budget parses amounts, off, status, empty and garbage", async (t) => {
 
   await budget.handleUsage("root", 100)
   assert.equal(ctx.calls.interrupt.length, 0)
+})
+
+test("/budget posts its result in the chat without resuming the session", async (t) => {
+  const { ctx } = await setup(t)
+
+  const result = await runCommand(ctx, "/budget 5")
+
+  // Plugin command results are discarded by OpenCode, so the report must be
+  // posted as a synthetic message instead of returned.
+  assert.equal(result, undefined)
+  const posted = reports(ctx).at(-1)
+  assert.ok(posted)
+  assert.equal(posted.sessionID, "root")
+  assert.equal(posted.resume, false)
+  assert.match(posted.text, /Cap set to \$5\.00/)
+  assert.match(posted.text, /\$0\.00 spent, \$5\.00/)
 })
 
 test("/budget accepts whitespace, thousands and cents but rejects malformed amounts", async (t) => {
@@ -633,8 +699,8 @@ test("/budget accepts whitespace, thousands and cents but rejects malformed amou
     "/budget -5",
     "/budget $5 extra",
   ]) {
-    const text = await runCommand(ctx, bad)
-    assert.match(text, /is not a dollar amount/)
+    await runCommand(ctx, bad)
+    assert.match(lastReport(ctx), /is not a dollar amount/)
     assert.equal(capsOf(ctx).root, 0.5)
   }
 })
@@ -642,9 +708,9 @@ test("/budget accepts whitespace, thousands and cents but rejects malformed amou
 test("/budget status reports the root's authoritative cost", async (t) => {
   const { ctx } = await setup(t, { sessions: { root: { cost: 2.5 } } })
 
-  const text = await runCommand(ctx, "/budget status")
+  await runCommand(ctx, "/budget status")
 
-  assert.match(text, /\$2\.50 spent, no cap set/)
+  assert.match(lastReport(ctx), /\$2\.50 spent, no cap set/)
   assert.ok(ctx.calls.get.includes("root"))
 })
 
@@ -671,6 +737,30 @@ test("persisted caps survive a fresh createBudget on the same storage", async (t
 
   assert.deepEqual(secondCtx.calls.interrupt, [{ sessionID: "root", resume: false }])
   assert.equal(notices(secondCtx).length, 1)
+})
+
+test("a stopped root stays stopped across a restart", async (t) => {
+  const store = new Map()
+
+  const firstCtx = makeCtx({ store, options: { budgetUSD: 5 } })
+  const first = createBudget(firstCtx)
+  await first.ready
+  await first.handleUsage("root", 5)
+  assert.equal(firstCtx.calls.interrupt.length, 1)
+  assert.equal(notices(firstCtx).length, 1)
+  assert.deepEqual(storedState(firstCtx).stopped, ["root"])
+  first.dispose()
+
+  const secondCtx = makeCtx({ store, options: { budgetUSD: 5 } })
+  const second = createBudget(secondCtx)
+  await second.ready
+  t.after(() => second.dispose())
+
+  // The restart must not re-interrupt or re-notify for the same cap.
+  await second.handleUsage("root", 5)
+
+  assert.equal(secondCtx.calls.interrupt.length, 0)
+  assert.equal(notices(secondCtx).length, 0)
 })
 
 test("completed subagent spend survives a restart without another child event", async (t) => {
