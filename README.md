@@ -66,6 +66,11 @@ per-session cap, and it must be a positive number; anything else leaves the
 default unset, so no session is capped until `/budget` is used. Options are read
 when the plugin starts.
 
+OpenCode caches which parts a package provides when it first scans it. After
+upgrading a package that adds a part, such as this plugin's `./tui` status line,
+restart OpenCode once so the new part is picked up; reloading the plugin alone
+is not enough.
+
 ## Usage
 
 The cap applies to the root session you are chatting in. A cap set from a
