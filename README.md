@@ -34,6 +34,7 @@ Add it to `opencode.json`:
 
 ```json
 {
+  "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
       "package": "opencode-dollar-budget",
@@ -62,7 +63,9 @@ whole tree.
 | `/budget <anything else>` | Reject the value, leave the cap unchanged, and show the current status. |
 
 Per-session caps are persisted by root session id, so they survive a restart of
-the OpenCode server.
+the OpenCode server. The highest cost seen for each session and its root
+membership are persisted too, so a finished subagent's spend still counts after
+a restart even if it never emits another usage event.
 
 ## Behavior
 
@@ -79,8 +82,8 @@ the OpenCode server.
 - **Invalid usage data** (missing, negative, non-numeric or lower cumulative
   costs) never lowers the spend the plugin already knows about.
 - **Session read or interrupt failures** are logged. A failed session read does
-  not end the event subscription, and an interrupt error does not throw out of
-  the plugin.
+  not end the event subscription; the check is skipped and retried on the next
+  usage event, and an interrupt error does not throw out of the plugin.
 
 ## Session Goals in OpenChamber
 
@@ -101,9 +104,10 @@ goal does not silently resume on its own.
   reservation, and no way to stop a step before it spends.
 - **Only the root is interrupted.** Descendant sessions are counted toward the
   cap, but the plugin does not interrupt each child individually.
-- **Spend is rebuilt from reports.** Caps are persisted, but the in-memory spend
-  cache is not; after a restart it is relearned from usage events and the root
-  session's cumulative cost as they arrive.
+- **Spend is a high-water mark.** Known per-session spend and root membership
+  are persisted, but the plugin can only count costs OpenCode has reported.
+  Spend that was never reported, or sessions the plugin has never seen, cannot
+  be reconstructed after a restart.
 - **Not a provider-side hard limit.** It cannot prevent spending outside a
   session or usage that OpenCode never reports.
 

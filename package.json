@@ -27,14 +27,6 @@
   "engines": {
     "node": ">=20"
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/kevinnio/opencode-dollar-budget.git"
-  },
-  "bugs": {
-    "url": "https://github.com/kevinnio/opencode-dollar-budget/issues"
-  },
-  "homepage": "https://github.com/kevinnio/opencode-dollar-budget#readme",
   "dependencies": {
     "@opencode/plugin": "^2.4.2"
   },
