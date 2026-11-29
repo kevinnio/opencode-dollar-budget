@@ -26,6 +26,14 @@
   ],
   "license": "MIT",
   "author": "kevinnio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kevinnio/opencode-dollar-budget.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kevinnio/opencode-dollar-budget/issues"
+  },
+  "homepage": "https://github.com/kevinnio/opencode-dollar-budget#readme",
   "engines": {
     "node": ">=20"
   },

@@ -33,8 +33,10 @@ npm install @opencode/plugin
 
 ### As a package plugin
 
+Not on npm yet; install it from the repository:
+
 ```sh
-npm install opencode-dollar-budget
+npm install github:kevinnio/opencode-dollar-budget
 ```
 
 Add it to `opencode.json`:
