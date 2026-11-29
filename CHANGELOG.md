@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-11-29
+
+### Fixed
+
+- A cap cleared in one OpenCode server instance is no longer still enforced by
+  another instance that loaded it earlier. Caps are re-read from storage before
+  a stop decision, so `/budget off` takes effect across instances.
+- Caps and spend/state now live under separate storage keys. A spend update from
+  one instance can no longer resurrect a cap another instance cleared, and a
+  partial migration from the old combined key no longer drops a cap.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

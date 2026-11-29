@@ -164,7 +164,10 @@ function runCommand(ctx, text, sessionID = "root") {
 }
 
 function storedState(ctx) {
-  return ctx.store.get("budgets") ?? {}
+  return {
+    ...(ctx.store.get("state") ?? {}),
+    caps: ctx.store.get("caps") ?? {},
+  }
 }
 
 function capsOf(ctx) {
@@ -554,6 +557,36 @@ test("a failed ancestry read leaves an unknown session alone", async (t) => {
 
   assert.equal(ctx.calls.interrupt.length, 0)
   assert.ok(loggedWith(logged, "session not found", "ghost"))
+})
+
+test("a cap cleared by another server instance is not enforced", async (t) => {
+  const { ctx, budget } = await setup(t)
+
+  await runCommand(ctx, "/budget 5")
+  await budget.handleUsage("root", 4)
+  assert.equal(ctx.calls.interrupt.length, 0)
+
+  // Another OpenCode server sharing the storage clears the cap.
+  ctx.store.set("caps", { root: null })
+
+  await budget.handleUsage("root", 9)
+
+  assert.equal(ctx.calls.interrupt.length, 0)
+  assert.deepEqual(await budget.status("root"), { cap: null, spent: 9, stopped: false })
+})
+
+test("a cleared cap does not interrupt a turn that just started", async (t) => {
+  const ctx = makeCtx({ options: { budgetUSD: 5 }, sessions: { root: { cost: 9 } } })
+  const budget = createBudget(ctx)
+  await budget.ready
+  t.after(() => budget.dispose())
+
+  ctx.store.set("caps", { root: null })
+
+  ctx.feed.push({ type: "session.execution.started", data: { sessionID: "root" } })
+  await new Promise((resolve) => setTimeout(resolve, 40))
+
+  assert.equal(ctx.calls.interrupt.length, 0)
 })
 
 // ---------------------------------------------------------------------------
