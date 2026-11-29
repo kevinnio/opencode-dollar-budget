@@ -1,8 +1,10 @@
 # opencode-dollar-budget
 
-A USD spending cap for an OpenCode session and its subagent sessions. Set a
-dollar amount; when the root session's cumulative cost reaches it, the plugin
-interrupts that session once and posts a notice in the chat.
+A USD spending cap for an OpenCode session tree: the root session you are
+chatting in plus every subagent session it starts. When their combined
+cumulative cost reaches the cap, the plugin interrupts the root and every known
+subagent, keeps the cap enforced while it stays reached, and posts one notice in
+the chat.
 
 It exists for long-running Session Goals: token limits and turn limits do not
 map cleanly to money, and a goal can keep taking steps long after it has spent

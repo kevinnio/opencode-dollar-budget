@@ -15,6 +15,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - New subagents of an over-cap tree are interrupted on creation and on
   execution start, so they do not get a full step.
 - The cap stays enforced after a restart instead of trusting the persisted stop.
+- A stop persisted for a cap that was raised across a restart is cleared instead
+  of interrupting on the strength of the old stop.
 
 ## [0.1.0] - 2026-11-29
 

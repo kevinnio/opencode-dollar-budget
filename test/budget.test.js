@@ -840,6 +840,50 @@ test("a storage read failure does not stop startup", async (t) => {
   assert.equal(ctx.calls.interrupt.length, 1)
 })
 
+test("a stop persisted for a raised cap does not interrupt after a restart", async (t) => {
+  const store = new Map([
+    ["budgets", { caps: {}, spend: { root: 5 }, roots: {}, stopped: ["root"] }],
+  ])
+  const ctx = makeCtx({
+    store,
+    options: { budgetUSD: 10 },
+    sessions: { root: { cost: 5 }, child: { parentID: "root" } },
+  })
+  const budget = createBudget(ctx)
+  await budget.ready
+  t.after(() => budget.dispose())
+
+  // The old stop belongs to a $5 cap; the default is now $10 and spend is $5.
+  ctx.feed.push({ type: "session.execution.started", data: { sessionID: "root" } })
+  await new Promise((resolve) => setTimeout(resolve, 40))
+
+  assert.equal(ctx.calls.interrupt.length, 0)
+  assert.deepEqual(storedState(ctx).stopped, [])
+})
+
+test("a stale stop does not interrupt a new subagent after a restart", async (t) => {
+  const store = new Map([
+    ["budgets", { caps: {}, spend: { root: 5 }, roots: {}, stopped: ["root"] }],
+  ])
+  const ctx = makeCtx({
+    store,
+    options: { budgetUSD: 10 },
+    sessions: { root: { cost: 5 }, child: { parentID: "root" } },
+  })
+  const budget = createBudget(ctx)
+  await budget.ready
+  t.after(() => budget.dispose())
+
+  ctx.feed.push({
+    type: "session.created",
+    data: { sessionID: "child", parentID: "root" },
+  })
+  await new Promise((resolve) => setTimeout(resolve, 40))
+
+  assert.equal(ctx.calls.interrupt.length, 0)
+  assert.deepEqual(storedState(ctx).stopped, [])
+})
+
 // ---------------------------------------------------------------------------
 // Wiring
 // ---------------------------------------------------------------------------
