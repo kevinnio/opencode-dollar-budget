@@ -6,6 +6,9 @@ cumulative cost reaches the cap, the plugin interrupts the root and every known
 subagent, keeps the cap enforced while it stays reached, and posts one notice in
 the chat.
 
+In the OpenCode TUI, the prompt status line shows `spent / cap` while a cap is
+set, so the budget is visible as it depletes.
+
 It exists for long-running Session Goals: token limits and turn limits do not
 map cleanly to money, and a goal can keep taking steps long after it has spent
 more than you intended. A dollar cap stops it at a number you choose.
@@ -14,11 +17,14 @@ more than you intended. A dollar cap stops it at a number you choose.
 
 ### As a project plugin
 
-Copy `index.js` and `lib/` into a folder under `.opencode/plugins/`:
+Copy `index.js`, `rpc.js`, `tui.tsx` and `lib/` into a folder under
+`.opencode/plugins/`:
 
 ```text
 .opencode/plugins/dollar-budget/
 ├── index.js
+├── rpc.js
+├── tui.tsx
 └── lib/
     └── budget.js
 ```
@@ -68,10 +74,29 @@ whole tree.
 
 | Command | Effect |
 | --- | --- |
-| `/budget` or `/budget status` | Show current spend and cap for this session. |
+| `/budget` or `/budget status` | Accepted, no output; the status line shows spend and cap. |
 | `/budget 5` or `/budget $5` | Set the cap to $5 for this session. |
 | `/budget off` | Remove the cap for this session, including the `budgetUSD` default. `none`, `clear` and `unset` work too. |
 | `/budget <anything else>` | Reject the value, leave the cap unchanged, and show the current status. |
+
+`/budget` never posts a chat message. In the TUI the status line shows the
+result immediately; in other clients the cap is still applied.
+
+## Status line
+
+With a cap set, the prompt status line gets one extra entry:
+
+```text
+156.2K (15%) · $0.70 · $1.24 / $5.00   ctrl+p commands
+```
+
+- The first number is the OpenCode session cost; the second is the cap entry:
+  tree spend / cap, including subagent sessions.
+- It refreshes on session status and usage events, so it depletes as the session
+  works.
+- It disappears when the cap is cleared with `/budget off`.
+- TUI only. OpenChamber web and VS Code have no prompt status line; there the cap
+  is enforced but not displayed.
 
 Per-session caps are persisted by root session id, so they survive a restart of
 the OpenCode server. The highest cost seen for each session and its root
@@ -100,8 +125,9 @@ posted again until the cap is raised or cleared.
 - **Raising or clearing the cap** clears the stopped state, including the
   persisted copy. Lowering the cap below current spend stops the session on its
   next usage event, not inside the `/budget` command itself.
-- **Command replies** are posted in the chat with `resume: false`, so checking or
-  changing the cap does not restart a paused goal.
+- **Command replies** are not posted. `/budget` changes state silently so it
+  never injects text into the model's context; the TUI status line is where the
+  result is visible.
 - **Invalid usage data** (missing, negative, non-numeric or lower cumulative
   costs) never lowers the spend the plugin already knows about.
 - **Session read or interrupt failures** are logged. A failed session read does
@@ -133,6 +159,8 @@ goal does not silently resume on its own.
   are persisted, but the plugin can only count costs OpenCode has reported.
   Spend that was never reported, or sessions the plugin has never seen, cannot
   be reconstructed after a restart.
+- **The status line is TUI-only.** OpenChamber web and VS Code enforce the cap but
+  do not show it in a prompt footer.
 - **Not a provider-side hard limit.** It cannot prevent spending outside a
   session or usage that OpenCode never reports.
 

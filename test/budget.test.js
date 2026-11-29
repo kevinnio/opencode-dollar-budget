@@ -180,14 +180,6 @@ function interruptedIDs(ctx) {
   return ctx.calls.interrupt.map((call) => call.sessionID).sort()
 }
 
-function reports(ctx) {
-  return ctx.calls.synthetic.filter((call) => call.text.includes("**Dollar budget**"))
-}
-
-function lastReport(ctx) {
-  return reports(ctx).at(-1)?.text ?? ""
-}
-
 async function waitFor(predicate, timeoutMs = 500) {
   const start = Date.now()
   while (!predicate()) {
@@ -352,7 +344,6 @@ test("lowering the cap below spend stops on the next usage event", async (t) => 
   assert.equal(ctx.calls.interrupt.length, 0)
 
   await runCommand(ctx, "/budget 3")
-  assert.match(lastReport(ctx), /Cap set to \$3\.00/)
   assert.equal(ctx.calls.interrupt.length, 0)
   assert.equal(notices(ctx).length, 0)
 
@@ -440,9 +431,7 @@ test("a failed root read during a descendant event never interrupts the child", 
 
   let commandLog
   commandLog = await silently(() => runCommand(ctx, "/budget 3", "child"))
-  assert.match(lastReport(ctx), /could not read the session tree/)
-  assert.equal(reports(ctx).at(-1).sessionID, "child")
-  assert.equal(reports(ctx).at(-1).resume, false)
+  assert.equal(ctx.calls.synthetic.length, 0)
   assert.ok(loggedWith(commandLog, "could not read session", "root"))
   assert.equal(capsOf(ctx).child, undefined)
   assert.equal(capsOf(ctx).root, undefined)
@@ -637,25 +626,20 @@ test("/budget parses amounts, off, status, empty and garbage", async (t) => {
 
   await runCommand(ctx, "/budget 5")
   assert.equal(capsOf(ctx).root, 5)
-  assert.match(lastReport(ctx), /Cap set to \$5\.00/)
 
   await runCommand(ctx, "/budget off")
   assert.equal(capsOf(ctx).root, null)
-  assert.match(lastReport(ctx), /Cap cleared\./)
 
   await runCommand(ctx, "/budget $5")
   assert.equal(capsOf(ctx).root, 5)
 
   await runCommand(ctx, "/budget status")
-  assert.match(lastReport(ctx), /\$0\.00 spent, \$5\.00/)
   assert.equal(capsOf(ctx).root, 5)
 
   await runCommand(ctx, "/budget")
-  assert.match(lastReport(ctx), /\$0\.00 spent, \$5\.00/)
   assert.equal(capsOf(ctx).root, 5)
 
   await runCommand(ctx, "/budget not-a-number")
-  assert.match(lastReport(ctx), /is not a dollar amount/)
   assert.equal(capsOf(ctx).root, 5)
 
   await runCommand(ctx, "/budget off")
@@ -665,20 +649,13 @@ test("/budget parses amounts, off, status, empty and garbage", async (t) => {
   assert.equal(ctx.calls.interrupt.length, 0)
 })
 
-test("/budget posts its result in the chat without resuming the session", async (t) => {
+test("/budget never posts a chat message", async (t) => {
   const { ctx } = await setup(t)
 
   const result = await runCommand(ctx, "/budget 5")
 
-  // Plugin command results are discarded by OpenCode, so the report must be
-  // posted as a synthetic message instead of returned.
   assert.equal(result, undefined)
-  const posted = reports(ctx).at(-1)
-  assert.ok(posted)
-  assert.equal(posted.sessionID, "root")
-  assert.equal(posted.resume, false)
-  assert.match(posted.text, /Cap set to \$5\.00/)
-  assert.match(posted.text, /\$0\.00 spent, \$5\.00/)
+  assert.equal(ctx.calls.synthetic.length, 0)
 })
 
 test("/budget accepts whitespace, thousands and cents but rejects malformed amounts", async (t) => {
@@ -705,18 +682,55 @@ test("/budget accepts whitespace, thousands and cents but rejects malformed amou
     "/budget $5 extra",
   ]) {
     await runCommand(ctx, bad)
-    assert.match(lastReport(ctx), /is not a dollar amount/)
     assert.equal(capsOf(ctx).root, 0.5)
   }
 })
 
-test("/budget status reports the root's authoritative cost", async (t) => {
-  const { ctx } = await setup(t, { sessions: { root: { cost: 2.5 } } })
+test("status() reports the root's authoritative cost", async (t) => {
+  const { ctx, budget } = await setup(t, { sessions: { root: { cost: 2.5 } } })
 
-  await runCommand(ctx, "/budget status")
-
-  assert.match(lastReport(ctx), /\$2\.50 spent, no cap set/)
+  assert.deepEqual(await budget.status("root"), { cap: null, spent: 2.5, stopped: false })
   assert.ok(ctx.calls.get.includes("root"))
+})
+
+test("status() reports the tree's cap and spend without changing anything", async (t) => {
+  const ctx = makeCtx({
+    options: { budgetUSD: 5 },
+    sessions: { root: { cost: 1 }, child: { parentID: "root" } },
+  })
+  const budget = createBudget(ctx)
+  await budget.ready
+  t.after(() => budget.dispose())
+
+  await budget.handleUsage("root", 1)
+  await budget.handleUsage("child", 0.5)
+
+  const fromRoot = await budget.status("root")
+  const fromChild = await budget.status("child")
+
+  assert.deepEqual(fromRoot, { cap: 5, spent: 1.5, stopped: false })
+  assert.deepEqual(fromChild, { cap: 5, spent: 1.5, stopped: false })
+  assert.equal(ctx.calls.interrupt.length, 0)
+})
+
+test("status() reports a stopped tree and an unset cap", async (t) => {
+  const { ctx, budget } = await setup(t, { options: { budgetUSD: 5 } })
+
+  assert.deepEqual(await budget.status("root"), { cap: 5, spent: 0, stopped: false })
+
+  await budget.handleUsage("root", 5)
+  assert.deepEqual(await budget.status("root"), { cap: 5, spent: 5, stopped: true })
+
+  await runCommand(ctx, "/budget off")
+  assert.deepEqual(await budget.status("root"), { cap: null, spent: 5, stopped: false })
+})
+
+test("status() tolerates an unknown session and bad input", async (t) => {
+  const { budget } = await setup(t, { sessionExists: () => false })
+
+  assert.deepEqual(await budget.status("ghost"), { cap: null, spent: 0, stopped: false })
+  assert.deepEqual(await budget.status(""), { cap: null, spent: 0, stopped: false })
+  assert.deepEqual(await budget.status(null), { cap: null, spent: 0, stopped: false })
 })
 
 // ---------------------------------------------------------------------------
