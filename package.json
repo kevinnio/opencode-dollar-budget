@@ -12,7 +12,8 @@
     "index.js",
     "lib",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "keywords": [
     "opencode",
@@ -24,6 +25,7 @@
     "openchamber"
   ],
   "license": "MIT",
+  "author": "kevinnio",
   "engines": {
     "node": ">=20"
   },
